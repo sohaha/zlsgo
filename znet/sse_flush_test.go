@@ -17,6 +17,7 @@ import (
 // nor an Unwrapper. It models a writer produced by middleware that forgot to
 // forward Flush, which used to make Stream and SSE.Push panic on a nil flusher.
 type plainWriter struct {
+	mu     sync.Mutex
 	header http.Header
 	body   bytes.Buffer
 	code   int
@@ -28,9 +29,26 @@ func newPlainWriter() *plainWriter {
 
 func (w *plainWriter) Header() http.Header { return w.header }
 
-func (w *plainWriter) Write(p []byte) (int, error) { return w.body.Write(p) }
+func (w *plainWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.body.Write(p)
+}
 
-func (w *plainWriter) WriteHeader(code int) { w.code = code }
+func (w *plainWriter) WriteHeader(code int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.code = code
+}
+
+// Body returns a snapshot of everything written so far. Tests poll it from the
+// test goroutine while SSE.Push writes heartbeats from its own goroutine, so
+// the buffer must not be read directly.
+func (w *plainWriter) Body() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.body.String()
+}
 
 // stalledWriter models a client that stops reading: Write blocks until the
 // write deadline passes and then fails, which is what a real net.Conn does.
@@ -103,8 +121,8 @@ func TestStreamWithoutFlusherDoesNotPanic(t *testing.T) {
 	if frames != 3 {
 		t.Fatalf("step called %d times, want 3", frames)
 	}
-	if !strings.Contains(w.body.String(), "data: ping") {
-		t.Fatalf("frames not written: %q", w.body.String())
+	if !strings.Contains(w.Body(), "data: ping") {
+		t.Fatalf("frames not written: %q", w.Body())
 	}
 }
 
@@ -129,10 +147,10 @@ func TestSSEPushWithoutFlusherDoesNotPanic(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
-	for !strings.Contains(w.body.String(), "data: hello") {
+	for !strings.Contains(w.Body(), "data: hello") {
 		if time.Now().After(deadline) {
 			sse.Stop()
-			t.Fatalf("event never written, body=%q", w.body.String())
+			t.Fatalf("event never written, body=%q", w.Body())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -254,6 +272,29 @@ func TestSSEPushRemovesShutdownHookOnExit(t *testing.T) {
 	}
 	if got := shutdownCount(r); got != before {
 		t.Fatalf("shutdown hooks after Push exit = %d, want %d", got, before)
+	}
+}
+
+// 业务代码经常在 handler 返回后从自己的 goroutine 调 Stop。此时引擎已经把
+// Context 回收（releaseContext 会把 Engine 置空并放回对象池），注销钩子不能
+// 再经由 Context 取引擎，否则会与回收流程并发读写同一个字段。
+func TestSSEStopAfterContextReleasedRemovesShutdownHook(t *testing.T) {
+	r := New("sse-test-" + t.Name())
+	req := httptest.NewRequest(http.MethodGet, "/sse", nil)
+	c := r.NewContext(httptest.NewRecorder(), req)
+
+	before := shutdownCount(r)
+	sse := NewSSE(c)
+	if got := shutdownCount(r); got != before+1 {
+		t.Fatalf("shutdown hooks = %d, want %d", got, before+1)
+	}
+
+	// 模拟 handler 返回：引擎回收 Context，Engine 字段被清空。
+	r.releaseContext(c)
+
+	sse.Stop()
+	if got := shutdownCount(r); got != before {
+		t.Fatalf("shutdown hooks after Stop on released context = %d, want %d", got, before)
 	}
 }
 

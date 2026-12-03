@@ -293,6 +293,13 @@ func NewSSE(c *Context, opts ...func(lastID string, opts *SSEOption)) *SSE {
 		opt(id, s.option)
 	}
 
+	// Capture the engine and the request context now: the Context goes back to
+	// the pool (releaseContext clears Engine and a later request may overwrite
+	// Request) as soon as the handler returns, while Stop is commonly called
+	// from a business goroutine afterwards.
+	engine := c.Engine
+	reqCtx := c.Request.Context()
+
 	// ResponseController goes through Unwrap chains, so a writer wrapped by
 	// middleware still flushes. It also reports ErrNotSupported instead of
 	// panicking when the writer cannot flush at all.
@@ -300,7 +307,7 @@ func NewSSE(c *Context, opts ...func(lastID string, opts *SSEOption)) *SSE {
 	s.control = control
 
 	s.flush = func() {
-		if c.Request.Context().Err() != nil {
+		if reqCtx.Err() != nil {
 			return
 		}
 		_ = control.Flush()
@@ -313,8 +320,8 @@ func NewSSE(c *Context, opts ...func(lastID string, opts *SSEOption)) *SSE {
 	// Keep the exact value so Stop can deregister it; otherwise every
 	// connection would leave one closure behind for the process lifetime.
 	shutdown := func() { s.Stop() }
-	s.unregister = func() { s.net.Engine.RemoveShutdown(shutdown) }
-	s.net.Engine.AddShutdown(shutdown)
+	s.unregister = func() { engine.RemoveShutdown(shutdown) }
+	engine.AddShutdown(shutdown)
 	return s
 }
 
