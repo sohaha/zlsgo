@@ -164,7 +164,21 @@ func resolveExecOutputPath(opt *ExecOptions, file string, dir string) (string, e
 		target = opt.BinFile
 	}
 
-	return safeExecExtractPath(dir, target)
+	path, err := safeExecExtractPath(dir, target)
+	if err != nil {
+		return "", err
+	}
+	if err := zfile.EnsureInsideExtractRoot(dir, path); err != nil {
+		return "", err
+	}
+
+	return path, nil
+}
+
+// execExtractRoot resolves dir to its real path so that a symbolic link in the
+// path cannot redirect the extraction outside of it.
+func execExtractRoot(dir string) (string, error) {
+	return zfile.ExtractRoot(dir)
 }
 
 func unexecZip(opt *ExecOptions, file string, dir string) error {
@@ -175,9 +189,17 @@ func unexecZip(opt *ExecOptions, file string, dir string) error {
 	defer zipReader.Close()
 
 	dir = zfile.RealPathMkdir(dir)
+	root, err := execExtractRoot(dir)
+	if err != nil {
+		return err
+	}
+	dir = root
 	for _, f := range zipReader.File {
 		fpath, err := safeExecExtractPath(dir, f.Name)
 		if err != nil {
+			return err
+		}
+		if err := zfile.EnsureInsideExtractRoot(dir, fpath); err != nil {
 			return err
 		}
 
@@ -192,7 +214,7 @@ func unexecZip(opt *ExecOptions, file string, dir string) error {
 			return err
 		}
 
-		outFile, err := os.OpenFile(fpath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+		outFile, err := zfile.CreateFileNoFollow(fpath, f.Mode())
 		if err != nil {
 			return err
 		}
@@ -232,6 +254,13 @@ func unexecTarGz(opt *ExecOptions, file string, dir string) error {
 	}
 	defer gzipReader.Close()
 
+	dir = zfile.RealPathMkdir(dir)
+	root, err := execExtractRoot(dir)
+	if err != nil {
+		return err
+	}
+	dir = root
+
 	tarReader := tar.NewReader(gzipReader)
 	for {
 		header, err := tarReader.Next()
@@ -246,6 +275,9 @@ func unexecTarGz(opt *ExecOptions, file string, dir string) error {
 		if err != nil {
 			return err
 		}
+		if err := zfile.EnsureInsideExtractRoot(dir, path); err != nil {
+			return err
+		}
 		info := header.FileInfo()
 
 		switch header.Typeflag {
@@ -257,7 +289,7 @@ func unexecTarGz(opt *ExecOptions, file string, dir string) error {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				return err
 			}
-			outFile, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode())
+			outFile, err := zfile.CreateFileNoFollow(path, info.Mode())
 			if err != nil {
 				return err
 			}
@@ -272,6 +304,9 @@ func unexecTarGz(opt *ExecOptions, file string, dir string) error {
 		case tar.TypeLink:
 			target, err := safeExecExtractPath(dir, header.Linkname)
 			if err != nil {
+				return err
+			}
+			if err := zfile.EnsureInsideExtractRoot(dir, target); err != nil {
 				return err
 			}
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -317,6 +352,13 @@ func unexecGz(opt *ExecOptions, file string, dir string) error {
 	}
 	defer gzipReader.Close()
 
+	dir = zfile.RealPathMkdir(dir)
+	root, err := execExtractRoot(dir)
+	if err != nil {
+		return err
+	}
+	dir = root
+
 	dest, err := resolveExecOutputPath(opt, strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)), dir)
 	if err != nil {
 		return err
@@ -325,7 +367,7 @@ func unexecGz(opt *ExecOptions, file string, dir string) error {
 		return err
 	}
 
-	outFile, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	outFile, err := zfile.CreateFileNoFollow(dest, 0o755)
 	if err != nil {
 		return err
 	}
@@ -369,6 +411,9 @@ func checkExecSymlinkTarget(dir, linkPath, linkname string) error {
 		return fmt.Errorf("invalid symlink target: %s -> %s", linkPath, linkname)
 	}
 	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("symlink %s escapes extraction dir: %s", linkPath, linkname)
+	}
+	if err := zfile.EnsureInsideExtractRoot(dir, target); err != nil {
 		return fmt.Errorf("symlink %s escapes extraction dir: %s", linkPath, linkname)
 	}
 

@@ -69,7 +69,10 @@ func walkFile(currentPath string, dest string, writer func(path string, info *os
 // GzDeCompress extracts a tar.gz archive to the specified destination directory.
 // It preserves the original directory structure and file permissions.
 func GzDeCompress(tarFile, dest string) error {
-	dest = RealPath(dest, true)
+	dest, err := ExtractRoot(RealPath(dest, true))
+	if err != nil {
+		return err
+	}
 	tarFile = RealPath(tarFile)
 	srcFile, err := os.Open(tarFile)
 	if err != nil {
@@ -94,6 +97,9 @@ func GzDeCompress(tarFile, dest string) error {
 		i := hdr.FileInfo()
 		filename, err := safeExtractPath(dest, hdr.Name)
 		if err != nil {
+			return err
+		}
+		if err := EnsureInsideExtractRoot(dest, filename); err != nil {
 			return err
 		}
 		if i.IsDir() {
@@ -154,7 +160,10 @@ func ZipCompress(currentPath, dest string) (err error) {
 // ZipDeCompress extracts a zip archive to the specified destination directory.
 // It preserves the original directory structure and file permissions.
 func ZipDeCompress(zipFile, dest string) error {
-	dest = RealPath(dest, true)
+	dest, err := ExtractRoot(RealPath(dest, true))
+	if err != nil {
+		return err
+	}
 	zipFile = RealPath(zipFile)
 	reader, err := zip.OpenReader(zipFile)
 	if err != nil {
@@ -168,6 +177,10 @@ func ZipDeCompress(zipFile, dest string) error {
 		}
 		filename, err := safeExtractPath(dest, file.Name)
 		if err != nil {
+			_ = rc.Close()
+			return err
+		}
+		if err := EnsureInsideExtractRoot(dest, filename); err != nil {
 			_ = rc.Close()
 			return err
 		}
@@ -212,6 +225,62 @@ func safeExtractPath(dest, name string) (string, error) {
 	return target, nil
 }
 
+// ExtractRoot resolves dest to its real path, so the extraction root cannot be
+// redirected by a symbolic link. Components that do not exist yet are resolved
+// from their nearest existing ancestor.
+func ExtractRoot(dest string) (string, error) {
+	cleaned := filepath.Clean(dest)
+	real, err := filepath.EvalSymlinks(cleaned)
+	if err == nil {
+		return real, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+	parent := filepath.Dir(cleaned)
+	if parent == cleaned {
+		return cleaned, nil
+	}
+	realParent, err := ExtractRoot(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(realParent, filepath.Base(cleaned)), nil
+}
+
+// EnsureInsideExtractRoot rejects targets that leave root, either through ".."
+// or through a symbolic link already on the way to them. Callers run it for
+// every archive entry before writing, so a link left inside root by a previous
+// entry or by the application cannot redirect the write outside of it.
+func EnsureInsideExtractRoot(root, target string) error {
+	cleanRoot := filepath.Clean(root)
+	relative, err := filepath.Rel(cleanRoot, filepath.Clean(target))
+	if err != nil {
+		return fmt.Errorf("invalid extraction path: %s", target)
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("extraction path escapes destination: %s", target)
+	}
+	if relative == "." {
+		return nil
+	}
+	current := cleanRoot
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, statErr := os.Lstat(current)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return nil
+			}
+			return statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("extraction path traverses symlink: %s", target)
+		}
+	}
+	return nil
+}
+
 // createDir creates a directory with the specified permissions.
 // If the permission is 0, it defaults to 0755.
 func createDir(dir string, perm os.FileMode) error {
@@ -232,5 +301,5 @@ func createFile(name string) (*os.File, error) {
 		}
 	}
 
-	return os.Create(name)
+	return CreateFileNoFollow(name, 0o666)
 }
