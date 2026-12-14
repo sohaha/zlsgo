@@ -2,6 +2,7 @@ package zcache
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sohaha/zlsgo/ztime"
@@ -16,7 +17,7 @@ type Item struct {
 	deleteCallback func(key string) bool
 	key            string
 	lifeSpan       time.Duration
-	accessCount    int64
+	accessCount    atomic.Int64
 	sync.RWMutex
 	intervalLifeSpan bool
 }
@@ -30,7 +31,6 @@ func NewCacheItem(key string, data interface{}, lifeSpan time.Duration) *Item {
 		lifeSpan:         lifeSpan,
 		createdTime:      t,
 		accessedTime:     t,
-		accessCount:      0,
 		intervalLifeSpan: false,
 		deleteCallback:   nil,
 		data:             data,
@@ -43,7 +43,7 @@ func NewCacheItem(key string, data interface{}, lifeSpan time.Duration) *Item {
 func (item *Item) keepAlive() {
 	item.Lock()
 	item.accessedTime = ztime.UnixMicro(ztime.Clock())
-	item.accessCount++
+	item.accessCount.Add(1)
 	item.Unlock()
 }
 
@@ -91,9 +91,7 @@ func (item *Item) RemainingLife() time.Duration {
 // AccessCount returns the number of times this item has been accessed.
 // This is useful for implementing cache eviction policies based on usage patterns.
 func (item *Item) AccessCount() int64 {
-	item.RLock()
-	defer item.RUnlock()
-	return item.accessCount
+	return item.accessCount.Load()
 }
 
 // Key returns the unique identifier for this cache item.

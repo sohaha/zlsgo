@@ -119,25 +119,16 @@ func (mu *RBMutex) RUnlock(token RBToken) {
 }
 
 func (mu *RBMutex) Lock() {
-	// If another writer has already cleared the bias bit, no biased reader can
-	// have registered since: the fast read path requires that bit to be set.
-	// That writer also drained the slots before entering its own critical
-	// section, and this writer only reaches its section after that one, so the
-	// slot scan can be skipped entirely.
-	drain := true
 	for {
 		state := atomic.LoadUint64(&mu.state)
 		newState := (state &^ rbiasMask) + (1 << writerShift)
 		if atomic.CompareAndSwapUint64(&mu.state, state, newState) {
-			drain = state&rbiasMask != 0
 			break
 		}
 	}
 
 	mu.rw.Lock()
-	if !drain {
-		return
-	}
+	// A writer can overtake the one that cleared bias before it drained readers.
 
 	tries := 0
 	for {

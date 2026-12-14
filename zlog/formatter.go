@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Fields is a set of key-value pairs attached to a log record.
@@ -93,32 +94,73 @@ func (TextFormatter) Format(r *Record, buf *bytes.Buffer) {
 }
 
 func appendTextFields(buf *bytes.Buffer, fields Fields) {
-	if len(fields) == 0 {
+	switch len(fields) {
+	case 0:
+		return
+	case 1:
+		for k, v := range fields {
+			appendTextField(buf, k, v)
+		}
 		return
 	}
-	keys := make([]string, 0, len(fields))
+	var smallKeys [8]string
+	keys := smallKeys[:0]
+	if len(fields) > len(smallKeys) {
+		keys = make([]string, 0, len(fields))
+	}
 	for k := range fields {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		buf.WriteByte(' ')
-		appendTextToken(buf, k)
-		buf.WriteByte('=')
-		appendTextToken(buf, fmt.Sprint(fields[k]))
+		appendTextField(buf, k, fields[k])
 	}
+}
+
+func appendTextField(buf *bytes.Buffer, key string, value any) {
+	buf.WriteByte(' ')
+	appendTextToken(buf, key)
+	buf.WriteByte('=')
+	switch v := value.(type) {
+	case string:
+		appendTextToken(buf, v)
+	case int:
+		appendTextInt(buf, int64(v))
+	case int64:
+		appendTextInt(buf, v)
+	case bool:
+		buf.WriteString(strconv.FormatBool(v))
+	default:
+		appendTextToken(buf, fmt.Sprint(v))
+	}
+}
+
+func appendTextInt(buf *bytes.Buffer, value int64) {
+	var digits [20]byte
+	buf.Write(strconv.AppendInt(digits[:0], value, 10))
 }
 
 // Keys and values share Go string quoting rules. Bare tokens must be nonempty
 // and contain no whitespace, non-printable characters, escapes or delimiters.
 func appendTextToken(buf *bytes.Buffer, s string) {
-	if s == "" || strings.ContainsAny(s, "=\\\"") || strings.IndexFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || !unicode.IsPrint(r)
-	}) >= 0 {
-		buf.WriteString(strconv.Quote(s))
-		return
+	if isBareTextToken(s) {
+		buf.WriteString(s)
+	} else {
+		buf.Write(strconv.AppendQuote(buf.AvailableBuffer(), s))
 	}
-	buf.WriteString(s)
+}
+
+func isBareTextToken(s string) bool {
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			if r <= ' ' || r == '\x7f' || r == '=' || r == '\\' || r == '"' {
+				return false
+			}
+		} else if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // JSONFormatter renders records as single-line JSON objects.

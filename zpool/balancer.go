@@ -207,10 +207,21 @@ func (b *Balancer[T]) Mark(key string, available bool) {
 	b.mu.Unlock()
 }
 
-// getAvailableNodes returns all available nodes
-func (b *Balancer[T]) getAvailableNodes(keys ...string) []*balancerNode[T] {
+func (b *Balancer[T]) getAvailableNodes(nodes []*balancerNode[T], keys []string) ([]*balancerNode[T], bool) {
 	r := b.mu.RLock()
-	nodes := make([]*balancerNode[T], 0, len(b.nodes))
+	size := len(b.nodes)
+	if size == 0 {
+		b.mu.RUnlock(r)
+		return nodes[:0], false
+	}
+	if len(keys) > 0 && len(keys) < size {
+		size = len(keys)
+	}
+	if cap(nodes) < size {
+		nodes = make([]*balancerNode[T], 0, size)
+	} else {
+		nodes = nodes[:0]
+	}
 	now := time.Now().UnixMilli()
 
 	for _, key := range b.nodeKeys {
@@ -230,7 +241,7 @@ func (b *Balancer[T]) getAvailableNodes(keys ...string) []*balancerNode[T] {
 	}
 	b.mu.RUnlock(r)
 
-	return nodes
+	return nodes, true
 }
 
 // selectNode selects a node based on the given strategy
@@ -240,8 +251,7 @@ func (b *Balancer[T]) selectNode(nodes []*balancerNode[T], strategy BalancerStra
 		return nil, ErrNoAvailableNodes
 	}
 
-	availableNodes := make([]*balancerNode[T], nodeCount)
-	copy(availableNodes, nodes)
+	availableNodes := nodes
 	currentCount := nodeCount
 	for currentCount > 0 {
 		var selectedNode *balancerNode[T]
@@ -318,6 +328,9 @@ func (b *Balancer[T]) selectNode(nodes []*balancerNode[T], strategy BalancerStra
 		}
 
 		if selectedNode.max > 0 && selectedNode.total.Load() > selectedNode.max {
+			if currentCount == nodeCount {
+				availableNodes = append(make([]*balancerNode[T], 0, nodeCount), nodes...)
+			}
 			availableNodes[selectedIdx] = availableNodes[currentCount-1]
 			currentCount--
 			continue
@@ -360,19 +373,17 @@ func (b *Balancer[T]) RunByKeys(keys []string, fn func(node T) (normal bool, err
 		return ErrEmptyCallback
 	}
 
-	r := b.mu.RLock()
-	if len(b.nodes) == 0 {
-		b.mu.RUnlock(r)
+	var scratch [8]*balancerNode[T]
+	nodes, hasNodes := b.getAvailableNodes(scratch[:0], keys)
+	if !hasNodes {
 		return ErrNoNodesAdded
 	}
-	b.mu.RUnlock(r)
 
 	var s BalancerStrategy
 	if len(strategy) > 0 {
 		s = strategy[0]
 	}
 
-	nodes := b.getAvailableNodes(keys...)
 	if len(nodes) == 0 {
 		return ErrNoAvailableNodes
 	}
@@ -388,7 +399,7 @@ func (b *Balancer[T]) RunByKeys(keys []string, fn func(node T) (normal bool, err
 		}
 
 		if node.max > 0 && node.total.Load() > node.max {
-			nodes = b.getAvailableNodes(keys...)
+			nodes, _ = b.getAvailableNodes(nodes, keys)
 			return ErrNoAvailableNodes
 		}
 
@@ -404,7 +415,7 @@ func (b *Balancer[T]) RunByKeys(keys []string, fn func(node T) (normal bool, err
 
 		node.total.Add(-1)
 		if err != nil {
-			nodes = b.getAvailableNodes(keys...)
+			nodes, _ = b.getAvailableNodes(nodes, keys)
 			return err
 		}
 

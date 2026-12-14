@@ -1,8 +1,9 @@
 package zjson
 
 import (
-	"bytes"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/sohaha/zlsgo/zstring"
 	"github.com/sohaha/zlsgo/zutil"
@@ -329,70 +330,78 @@ func appendTabs(buf []byte, prefix, indent string, tabs int) []byte {
 
 // Discard removes comments from JSON data.
 func Discard(json string) (string, error) {
-	var (
-		buffer    bytes.Buffer
-		flag      int
-		v         rune
-		protected bool
-	)
-	runes := []rune(json)
-	flag = -1
-	for i := 0; i < len(runes); {
-		v = runes[i]
-		if flag == -1 {
-			for f, v := range Matches {
-				l := match(&runes, i, v["start"])
-				if l != 0 {
-					flag = f
-					i += l
-					break
+	validInput := utf8.ValidString(json)
+	if !validInput {
+		json = string([]rune(json))
+	}
+	var starts [256]bool
+	for _, pattern := range Matches {
+		if start := pattern["start"]; start != "" {
+			starts[start[0]] = true
+		}
+	}
+	var out strings.Builder
+	kept := 0
+	inString := false
+	for i := 0; i < len(json); {
+		if inString {
+			if json[i] == '\\' {
+				i += 2
+				if i > len(json) {
+					i = len(json)
 				}
-			}
-			if flag == -1 {
-				if protected {
-					buffer.WriteRune(v)
-					if v == '"' {
-						protected = true
-					}
-				} else {
-					r := filter(v)
-					if r != 0 {
-						buffer.WriteRune(v)
-					}
-				}
-			} else {
 				continue
 			}
-		} else {
-			l := match(&runes, i, Matches[flag]["end"])
-			if l != 0 {
-				flag = -1
-				i += l
+			if json[i] == '"' {
+				inString = false
+			}
+			i++
+			continue
+		}
+
+		if json[i] == '"' {
+			inString = true
+			i++
+			continue
+		}
+
+		next := i
+		if starts[json[i]] {
+			for _, pattern := range Matches {
+				start := pattern["start"]
+				if start == "" || !utf8.ValidString(start) || !strings.HasPrefix(json[i:], start) {
+					continue
+				}
+				next += len(start)
+				end := pattern["end"]
+				if end == "" || !utf8.ValidString(end) {
+					next = len(json)
+				} else if pos := strings.Index(json[next:], end); pos >= 0 {
+					next += pos + len(end)
+				} else {
+					next = len(json)
+				}
+				break
+			}
+		}
+		if next == i {
+			switch json[i] {
+			case 0, ' ', '\n', '\t':
+				next++
+			default:
+				i++
 				continue
 			}
 		}
-		i++
+		out.WriteString(json[kept:i])
+		kept, i = next, next
 	}
-	return buffer.String(), nil
-}
-
-// filter filters out control characters from JSON.
-func filter(v rune) rune {
-	switch v {
-	case ' ':
-	case '\n':
-	case '\t':
-	default:
-		return v
+	if kept == 0 {
+		if validInput {
+			return strings.Clone(json), nil
+		}
+		return json, nil
 	}
-	return 0
-}
-
-// match checks if a sequence of runes matches a pattern.
-func match(runes *[]rune, i int, dst string) int {
-	dstLen := len([]rune(dst))
-	if len(*runes)-i >= dstLen && string((*runes)[i:i+dstLen]) == dst {
-		return dstLen
-	}
-	return 0
+	out.WriteString(json[kept:])
+	return out.String(), nil
 }

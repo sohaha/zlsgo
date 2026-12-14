@@ -46,17 +46,35 @@ func RandPickN[T any](collection []T, n int) []T {
 		n = l
 	}
 
-	temp := make([]T, l)
-	copy(temp, collection)
-	result := make([]T, n)
+	// For sparse samples, track only displaced indices instead of copying all l values.
+	if n <= l/50 {
+		result := make([]T, n)
+		swapped := make(map[int]int, n)
+		for i := range result {
+			j := zstring.RandInt(i, l-1)
+			picked, ok := swapped[j]
+			if !ok {
+				picked = j
+			}
+			result[i] = collection[picked]
+			replacement, ok := swapped[i]
+			if !ok {
+				replacement = i
+			}
+			swapped[j] = replacement
+		}
+		return result
+	}
 
+	temp := CopySlice(collection)
 	for i := 0; i < n; i++ {
 		j := zstring.RandInt(i, l-1)
 		temp[i], temp[j] = temp[j], temp[i]
-		result[i] = temp[i]
 	}
-
-	return result
+	if n == l {
+		return temp
+	}
+	return CopySlice(temp[:n])
 }
 
 // Map applies the iteratee function to each element in the collection and returns a new slice

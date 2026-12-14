@@ -228,9 +228,9 @@ func (d *Conver) toStruct(name string, data interface{}, val reflect.Value) erro
 
 // structFieldInfo struct field info
 type structFieldInfo struct {
-	val      reflect.Value
-	field    reflect.StructField
-	isRemain bool
+	val  reflect.Value
+	name string
+	tag  reflect.StructTag
 }
 
 // validateMapKeyType validate map key type
@@ -239,22 +239,6 @@ func validateMapKeyType(_ string, mapType reflect.Type) error {
 		return fmt.Errorf("needs a map with string keys, has '%s' keys", mapType.Key().Kind())
 	}
 	return nil
-}
-
-// collectMapKeys collect map keys
-func collectMapKeys(dataVal reflect.Value) (map[reflect.Value]struct{}, map[interface{}]struct{}) {
-	mapLen := dataVal.Len()
-	keys := make(map[reflect.Value]struct{}, mapLen)
-	unusedKeys := make(map[interface{}]struct{}, mapLen)
-
-	mapKeys := dataVal.MapKeys()
-	for i := 0; i < len(mapKeys); i++ {
-		key := mapKeys[i]
-		keys[key] = struct{}{}
-		unusedKeys[key.Interface()] = struct{}{}
-	}
-
-	return keys, unusedKeys
 }
 
 // processFieldTag process field tag
@@ -299,7 +283,7 @@ func (d *Conver) collectStructFields(val reflect.Value) ([]structFieldInfo, *str
 	queue := make([]reflect.Value, 0, 8)
 	queue = append(queue, val)
 
-	fields := make([]structFieldInfo, 0, val.NumField()*2)
+	fields := make([]structFieldInfo, 0, val.NumField())
 	var remainField *structFieldInfo
 
 	for queueIdx := 0; queueIdx < len(queue); queueIdx++ {
@@ -324,12 +308,10 @@ func (d *Conver) collectStructFields(val reflect.Value) ([]structFieldInfo, *str
 				continue
 			}
 
-			field := structFieldInfo{val: fieldVal, field: fieldType, isRemain: remain}
-
 			if remain {
-				remainField = &field
+				remainField = &structFieldInfo{val: fieldVal}
 			} else {
-				fields = append(fields, field)
+				fields = append(fields, structFieldInfo{val: fieldVal, name: fieldType.Name, tag: fieldType.Tag})
 			}
 		}
 	}
@@ -348,12 +330,12 @@ func (d *Conver) getFieldName(field reflect.StructField) string {
 }
 
 // findMapValue find map value
-func (d *Conver) findMapValue(fieldName string, dataVal reflect.Value, dataValKeys map[reflect.Value]struct{}) (reflect.Value, reflect.Value, bool) {
+func (d *Conver) findMapValue(fieldName string, dataVal reflect.Value, dataValKeys []reflect.Value) (reflect.Value, reflect.Value, bool) {
 	rawMapKey := zreflect.ValueOf(fieldName)
 	if rawMapVal := dataVal.MapIndex(rawMapKey); rawMapVal.IsValid() {
 		return rawMapKey, rawMapVal, true
 	}
-	for dataValKey := range dataValKeys {
+	for _, dataValKey := range dataValKeys {
 		mK, ok := dataValKey.Interface().(string)
 		if !ok || !d.MatchName(mK, fieldName) {
 			continue
@@ -387,20 +369,25 @@ func (d *Conver) toStructFromMap(name string, dataVal, val reflect.Value) error 
 		return fmt.Errorf("invalid map key type: %w", err)
 	}
 
-	dataValKeys, dataValKeysUnused := collectMapKeys(dataVal)
-	targetValKeysUnused := make(map[interface{}]struct{}, len(dataValKeys))
+	mapKeys := dataVal.MapKeys()
 
 	fields, remainField, err := d.collectStructFields(val)
 	if err != nil {
 		return err
 	}
+	var dataValKeysUnused map[interface{}]struct{}
+	if remainField != nil {
+		dataValKeysUnused = make(map[interface{}]struct{}, len(mapKeys))
+		for _, key := range mapKeys {
+			dataValKeysUnused[key.Interface()] = struct{}{}
+		}
+	}
 	for _, f := range fields {
-		fieldName := d.getFieldName(f.field)
+		fieldName := d.getFieldName(reflect.StructField{Name: f.name, Tag: f.tag})
 		fieldValue := f.val
 
-		rawMapKey, rawMapVal, found := d.findMapValue(fieldName, dataVal, dataValKeys)
+		rawMapKey, rawMapVal, found := d.findMapValue(fieldName, dataVal, mapKeys)
 		if !found {
-			targetValKeysUnused[fieldName] = struct{}{}
 			continue
 		}
 
@@ -412,7 +399,9 @@ func (d *Conver) toStructFromMap(name string, dataVal, val reflect.Value) error 
 			continue
 		}
 
-		delete(dataValKeysUnused, rawMapKey.Interface())
+		if dataValKeysUnused != nil {
+			delete(dataValKeysUnused, rawMapKey.Interface())
+		}
 
 		if name != "" {
 			fieldName = name + "." + fieldName

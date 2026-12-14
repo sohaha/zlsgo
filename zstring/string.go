@@ -100,49 +100,38 @@ func Len(str string) int {
 // The optional length parameter specifies how many characters to include in the result.
 // A negative length leaves that many characters off the end of the string (PHP substr semantics).
 func Substr(str string, start int, length ...int) string {
-	var size, ll, n, nn int
-	lb := len(length) == 0
-	l := Len(str)
-	if start < 0 {
-		start = l + start
-		if start < 0 {
-			start = 0
-		}
+	begin := runeOffset(str, start)
+	if len(length) == 0 {
+		return str[begin:]
 	}
-	if !lb {
-		if length[0] < 0 {
-			// A negative length leaves that many characters off the end.
-			ll = l + length[0]
-		} else if length[0] > l {
-			// Guard against start + length[0] integer overflow.
-			ll = l
-		} else {
-			ll = start + length[0]
-		}
-		if ll < start {
-			ll = start
-		}
+	if length[0] >= 0 {
+		tail := str[begin:]
+		return tail[:runeOffset(tail, length[0])]
 	}
-	for i := 0; i < l; i++ {
-		if !lb && i >= ll {
-			break
-		}
-		_, size = utf8.DecodeRuneInString(str[nn:])
-		if i < start {
-			n += size
-		} else if lb {
-			break
-		}
-		if !lb && i < ll {
-			nn += size
-		} else if lb {
-			nn += size
-		}
+	end := runeOffset(str, length[0])
+	if end < begin {
+		return ""
 	}
-	if !lb {
-		return str[n:nn]
+	return str[begin:end]
+}
+
+func runeOffset(s string, count int) int {
+	if count < 0 {
+		i := len(s)
+		for i > 0 && count < 0 {
+			_, size := utf8.DecodeLastRuneInString(s[:i])
+			i -= size
+			count++
+		}
+		return i
 	}
-	return str[n:]
+	for i := range s {
+		if count == 0 {
+			return i
+		}
+		count--
+	}
+	return len(s)
 }
 
 // Bytes2String converts a byte slice to a string without memory allocation.

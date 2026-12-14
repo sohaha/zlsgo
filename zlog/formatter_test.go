@@ -3,10 +3,46 @@ package zlog
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 )
+
+type textFieldStringer string
+
+func (s textFieldStringer) String() string { return "custom:" + string(s) }
+
+func TestEntryTextTokenBoundaries(t *testing.T) {
+	var buf bytes.Buffer
+	logger := newBufLogger(&buf, 0)
+	legacyToken := func(s string) string {
+		if s == "" || strings.ContainsAny(s, "=\\\"") || strings.IndexFunc(s, func(r rune) bool {
+			return unicode.IsSpace(r) || !unicode.IsPrint(r)
+		}) >= 0 {
+			return strconv.Quote(s)
+		}
+		return s
+	}
+
+	for _, value := range []any{"", "plain", "a b", "a=b", `a\b"`, "\x00\t\n\x7f", "日本語", "a\u00a0b", "a\u200db", "a\xffb", "\ufffd", true, int(-17), int64(-1 << 63), int64(1<<63 - 1), uint64(42), nil, textFieldStringer("a b")} {
+		key := fmt.Sprint(value)
+		buf.Reset()
+		logger.WithFields(Fields{key: value}).Infof("request failed\n\n")
+		want := "request failed\n " + legacyToken(key) + "=" + legacyToken(fmt.Sprint(value)) + "\n"
+		if got := buf.String(); got != want {
+			t.Errorf("%T(%q): got %q, want %q", value, key, got, want)
+		}
+	}
+
+	buf.Reset()
+	logger.WithFields(Fields{"i": 9, "h": 8, "g": 7, "f": 6, "e": 5, "d": 4, "c": 3, "b": 2, "a": 1}).Info("request failed")
+	if got, want := buf.String(), "request failed a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8 i=9\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
 
 func newBufLogger(buf *bytes.Buffer, flag int) *Logger {
 	return NewZLog(buf, "", flag, LogDump, false, 3)

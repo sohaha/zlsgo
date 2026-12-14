@@ -1,7 +1,8 @@
 package zcache
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,16 +57,23 @@ func (table *Table) ForEach(trans func(key string, value interface{}) bool) {
 // The iteration continues as long as the function returns true, and stops when it returns false.
 // This method provides access to the raw Item objects, including metadata.
 func (table *Table) ForEachRaw(trans func(key string, value *Item) bool) {
-	count := table.Count()
+	type entry struct {
+		key  string
+		item *Item
+	}
+	var small [8]entry
+	items := small[:0]
 	table.RLock()
-	items := make(map[string]*Item, count)
+	if len(table.items) > len(small) {
+		items = make([]entry, 0, len(table.items))
+	}
 	for k, v := range table.items {
-		items[k] = v
+		items = append(items, entry{k, v})
 	}
 	table.RUnlock()
 
-	for k, v := range items {
-		if !trans(k, v) {
+	for _, e := range items {
+		if !trans(e.key, e.item) {
 			break
 		}
 	}
@@ -413,30 +421,50 @@ func (p CacheItemPairList) Less(i, j int) bool { return p[i].AccessCount > p[j].
 // The count parameter specifies the maximum number of items to return.
 // Items are sorted by access count in descending order.
 func (table *Table) MostAccessed(count int64) []*Item {
+	if count <= 0 {
+		return nil
+	}
 	table.RLock()
-	defer table.RUnlock()
-
-	p := make(CacheItemPairList, len(table.items))
-	i := 0
-	for k, v := range table.items {
-		p[i] = CacheItemPair{k, v.accessCount}
-		i++
+	limit := int(min(count, int64(len(table.items))))
+	if limit == 0 {
+		table.RUnlock()
+		return nil
 	}
-	sort.Sort(p)
-
-	var r []*Item
-	c := int64(0)
-	for _, v := range p {
-		if c >= count {
-			break
+	type entry struct {
+		item  *Item
+		count int64
+	}
+	const sortedLimit = 32
+	var local [sortedLimit]entry
+	ranked := local[:0]
+	if limit <= sortedLimit {
+		for _, item := range table.items {
+			count := item.AccessCount()
+			if len(ranked) == limit && count <= ranked[limit-1].count {
+				continue
+			}
+			i, _ := slices.BinarySearchFunc(ranked, count, func(e entry, count int64) int {
+				return cmp.Compare(count, e.count)
+			})
+			if len(ranked) < limit {
+				ranked = ranked[:len(ranked)+1]
+			}
+			copy(ranked[i+1:], ranked[i:])
+			ranked[i] = entry{item, count}
 		}
-
-		item, ok := table.items[v.Key]
-		if ok {
-			r = append(r, item)
+		table.RUnlock()
+	} else {
+		ranked = make([]entry, 0, len(table.items))
+		for _, item := range table.items {
+			ranked = append(ranked, entry{item, item.AccessCount()})
 		}
-		c++
+		table.RUnlock()
+		slices.SortFunc(ranked, func(a, b entry) int { return cmp.Compare(b.count, a.count) })
 	}
 
-	return r
+	result := make([]*Item, limit)
+	for i, e := range ranked[:limit] {
+		result[i] = e.item
+	}
+	return result
 }

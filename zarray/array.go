@@ -74,9 +74,7 @@ func (arr *Array) checkIndex(index int) (bool, int) {
 // a new underlying array and copying all existing elements.
 func (arr *Array) resize(capacity int) {
 	newArray := make([]interface{}, capacity)
-	for i := 0; i < arr.size; i++ {
-		newArray[i] = arr.data[i]
-	}
+	copy(newArray, arr.data[:arr.size])
 	arr.data = newArray
 }
 
@@ -123,9 +121,7 @@ func (arr *Array) Add(index int, value interface{}) (err error) {
 		arr.resize(capLen * 2)
 	}
 
-	for i := arr.size - 1; i >= index; i-- {
-		arr.data[i+1] = arr.data[i]
-	}
+	copy(arr.data[index+1:arr.size+1], arr.data[index:arr.size])
 
 	arr.data[index] = value
 	arr.size++
@@ -214,12 +210,9 @@ func (arr *Array) Remove(index int, l ...int) (value []interface{}, err error) {
 
 	value = make([]interface{}, removeL)
 	copy(value, arr.data[index:index+removeL])
-	for i := index + removeL; i < arr.size; i++ {
-		arr.data[i-removeL] = arr.data[i]
-		arr.data[i] = nil
-	}
-
+	copy(arr.data[index:], arr.data[index+removeL:size])
 	arr.size = size - removeL
+	clear(arr.data[arr.size:size])
 	capLen := arr.CapLength()
 	if arr.size == capLen/4 && capLen/2 != 0 {
 		arr.resize(capLen / 2)

@@ -46,8 +46,11 @@ const (
 	allKey = `*`
 )
 
-// matchCache caches compiled route patterns to improve performance.
-// It uses an LRU cache with a capacity of 100 entries.
+type routeMatcher struct {
+	re    *regexp.Regexp
+	names []string
+}
+
 var matchCache = zcache.NewFast(func(o *zcache.Options) {
 	o.LRU2Cap = 100
 })
@@ -55,59 +58,35 @@ var matchCache = zcache.NewFast(func(o *zcache.Options) {
 // URLMatchAndParse checks if the request URL matches the route pattern and returns
 // a map of the parsed path parameters. It uses a cache to improve performance for
 // frequently accessed routes.
-func (utils) URLMatchAndParse(requestURL string, path string) (matchParams map[string]string, ok bool) {
-	var (
-		pattern   string
-		matchName []string
-		regex     *regexp.Regexp
-	)
-	matchParams, ok = make(map[string]string), true
-
-	if v, ok := matchCache.Get(path); ok {
-		m := v.([]string)
-		pattern = m[0]
-		matchName = m[1:]
-	} else {
-		res := strings.Split(path, "/")
-		pattern, matchName = ParsePattern(res, "/")
-		matchCache.Set(path, append([]string{pattern}, matchName...))
+func (utils) URLMatchAndParse(requestURL string, path string) (map[string]string, bool) {
+	v, ok := matchCache.Get(path)
+	if !ok {
+		pattern, names := ParsePattern(strings.Split(path, "/"), "/")
+		m := routeMatcher{names: names}
+		if pattern != "" {
+			m.re, _ = regexp.Compile(pattern)
+		}
+		v = m
+		matchCache.Set(path, v)
 	}
-
-	if pattern == "" {
+	m := v.(routeMatcher)
+	if m.re == nil {
 		return nil, false
 	}
-
-	// Compile regex to get proper subexpression names
-	if regex == nil {
-		var err error
-		regex, err = regexp.Compile(pattern)
-		if err != nil {
-			return nil, false
-		}
-	}
-
-	rr := regex.FindStringSubmatch(requestURL)
-	if len(rr) == 0 {
+	rr := m.re.FindStringSubmatch(requestURL)
+	if len(rr) == 0 || rr[0] != requestURL {
 		return nil, false
 	}
-
-	if rr[0] == requestURL {
-		// Use regex's subexpression names for proper named group support
-		subexpNames := regex.SubexpNames()
-		for i, value := range rr[1:] {
-			if i+1 < len(subexpNames) {
-				if name := subexpNames[i+1]; name != "" {
-					matchParams[name] = value
-				} else if i < len(matchName) {
-					// Fallback to parsed names for non-named capture groups
-					matchParams[matchName[i]] = value
-				}
-			}
+	params := make(map[string]string)
+	subexpNames := m.re.SubexpNames()
+	for i, value := range rr[1:] {
+		if name := subexpNames[i+1]; name != "" {
+			params[name] = value
+		} else if i < len(m.names) {
+			params[m.names[i]] = value
 		}
-		return
 	}
-
-	return nil, false
+	return params, true
 }
 
 // ParsePattern converts a path pattern into a regular expression and extracts

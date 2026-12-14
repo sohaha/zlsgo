@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func BenchmarkEntryTextLogging(b *testing.B) {
+	for _, tc := range []struct {
+		name   string
+		fields Fields
+	}{
+		{"Single", Fields{"request_id": "req-22b34c"}},
+		{"Request", Fields{"request_id": "req-22b34c", "path": "/api/items", "method": "GET", "status": 200, "bytes": int64(1452), "cached": true}},
+		{"Quoted", Fields{"request_id": "req-22b34c", "client": "用户 42", "error": "bad token\nretry requested"}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			entry := NewZLog(io.Discard, "", BitStdFlag, LogDump, false, 3).WithFields(tc.fields)
+			b.ReportAllocs()
+			for b.Loop() {
+				entry.Info("request completed")
+			}
+		})
+	}
+}
+
 func BenchmarkLevelLogging(b *testing.B) {
 	logger := NewZLog(io.Discard, "", BitDefault, LogDump, false, 3)
 
@@ -88,6 +107,22 @@ func BenchmarkComplexLogging(b *testing.B) {
 			logger.Info("User data:", data, "Index:", i)
 		}
 	})
+}
+
+func BenchmarkTextDispatch(b *testing.B) {
+	for _, tc := range []struct {
+		name      string
+		formatter Formatter
+	}{{"Default", nil}, {"ExplicitText", TextFormatter{}}} {
+		b.Run(tc.name, func(b *testing.B) {
+			logger := NewZLog(io.Discard, "", BitStdFlag, LogDump, false, 3)
+			logger.SetFormatter(tc.formatter)
+			b.ReportAllocs()
+			for b.Loop() {
+				logger.Info("request completed")
+			}
+		})
+	}
 }
 
 func BenchmarkHeaderFlags(b *testing.B) {

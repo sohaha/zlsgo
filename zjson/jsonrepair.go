@@ -100,18 +100,10 @@ func Repair(src string, opt ...func(*RepairOptions)) (dst string, err error) {
 		}
 	}
 
-	srcBytes := zstring.String2Bytes(src)
-	if json.Valid(srcBytes) {
-		buf := &bytes.Buffer{}
-		buf.Grow(len(src))
-		if err = json.Compact(buf, srcBytes); err != nil {
-			return "", err
-		}
-		dst = buf.String()
-		return
+	var buf bytes.Buffer
+	if json.Compact(&buf, zstring.String2Bytes(src)) == nil {
+		return buf.String(), nil
 	}
-
-	bufSize := len(src)
 
 	if opts.AllowComments {
 		src = removeComments(src)
@@ -124,16 +116,15 @@ func Repair(src string, opt ...func(*RepairOptions)) (dst string, err error) {
 		return "", parser.err
 	}
 
-	buf := &bytes.Buffer{}
-	buf.Grow(bufSize)
-	encoder := json.NewEncoder(buf)
+	repaired := bytes.NewBuffer(buf.Bytes()[:0])
+	encoder := json.NewEncoder(repaired)
 	encoder.SetEscapeHTML(false)
 	err = encoder.Encode(result)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal repaired JSON: %w", err)
 	}
 
-	dst = strings.TrimSuffix(buf.String(), "\n")
+	dst = strings.TrimSuffix(repaired.String(), "\n")
 	return
 }
 

@@ -328,7 +328,7 @@ func (log *Logger) outPutFields(level int, s string, fields Fields, isWrap bool,
 	buf := zutil.GetBuff(uint(len(s) + 34))
 	defer zutil.PutBuff(buf)
 
-	r := &Record{
+	r := Record{
 		Time:      ztime.Time(flag&BitMicroSeconds != 0),
 		Level:     level,
 		LevelText: levelName(level),
@@ -346,9 +346,11 @@ func (log *Logger) outPutFields(level int, s string, fields Fields, isWrap bool,
 	}
 
 	if formatter == nil {
-		formatter = defaultFormatter
+		defaultFormatter.Format(&r, buf)
+	} else {
+		customRecord := r
+		formatter.Format(&customRecord, buf)
 	}
-	formatter.Format(r, buf)
 
 	if isWrap && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] != '\n' {
 		buf.WriteByte('\n')

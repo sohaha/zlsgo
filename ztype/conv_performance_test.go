@@ -133,7 +133,7 @@ func TestCollectStructFields_Correctness(t *testing.T) {
 	// Check field names
 	fieldNames := make(map[string]bool)
 	for _, field := range fields {
-		name := field.field.Name
+		name := field.name
 		fieldNames[name] = true
 	}
 
@@ -223,7 +223,7 @@ func TestCollectStructFields_Complex(t *testing.T) {
 	expectedFields := []string{"ID", "Department", "Name", "Age", "Street", "City", "Country"}
 	fieldNames := make(map[string]bool)
 	for _, field := range fields {
-		fieldNames[field.field.Name] = true
+		fieldNames[field.name] = true
 	}
 
 	for _, expected := range expectedFields {

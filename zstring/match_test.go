@@ -87,6 +87,17 @@ func TestIsPattern(T *testing.T) {
 	t.Equal(false, IsPattern("hello pickup"))
 }
 
+func TestMatchBackslashPattern(t *testing.T) {
+	tt := zlsgo.NewTest(t)
+
+	tt.EqualExit(false, Match("hello.txt", `*\.txt`))
+	tt.EqualExit(true, Match(`hello\.txt`, `*\.txt`))
+	tt.EqualExit(false, Match("ab", `*\b`))
+	tt.EqualExit(true, Match(`a\b`, `*\b`))
+	tt.EqualExit(false, Match("a*b", `a\*b`))
+	tt.EqualExit(true, Match(`a\*b`, `a\*b`))
+}
+
 func BenchmarkMatch(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		Match(z, "hello ki*")

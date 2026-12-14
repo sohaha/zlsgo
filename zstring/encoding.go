@@ -56,8 +56,9 @@ func Base64Encode(value []byte) []byte {
 
 // Base64EncodeString encodes a string using standard base64 encoding.
 func Base64EncodeString(value string) string {
-	data := String2Bytes(value)
-	return base64.StdEncoding.EncodeToString(data)
+	result := make([]byte, base64.StdEncoding.EncodedLen(len(value)))
+	base64.StdEncoding.Encode(result, String2Bytes(value))
+	return Bytes2String(result)
 }
 
 // Base64Decode decodes a base64 encoded byte slice.

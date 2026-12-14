@@ -40,6 +40,19 @@ func deepMatch(str, pattern string, fold bool) bool {
 			if !equal(rune(str[0]), rune(pattern[0]), fold) {
 				return false
 			}
+		case '\\':
+			if len(pattern) > 1 {
+				pattern = pattern[1:]
+			}
+			if len(str) == 0 {
+				return false
+			}
+			if str[0] > 0x7f {
+				return deepMatchRune(str, pattern, fold)
+			}
+			if !equal(rune(str[0]), rune(pattern[0]), fold) {
+				return false
+			}
 		case '{':
 			i, l := 1, len(pattern)
 			for ; i < l; i++ {
@@ -63,13 +76,31 @@ func deepMatch(str, pattern string, fold bool) bool {
 				return false
 			}
 		case '*':
-			return deepMatch(str, pattern[1:], fold) ||
-				(len(str) > 0 && deepMatch(str[1:], pattern, fold))
+			suffix := pattern[1:]
+			if !fold && literalASCIISuffix(suffix) {
+				return strings.HasSuffix(str, suffix)
+			}
+			for i := 0; i <= len(str); i++ {
+				if deepMatch(str[i:], suffix, fold) {
+					return true
+				}
+			}
+			return false
 		}
 		str = str[1:]
 		pattern = pattern[1:]
 	}
 	return len(str) == 0 && len(pattern) == 0
+}
+
+func literalASCIISuffix(pattern string) bool {
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		if c >= utf8.RuneSelf || c == '*' || c == '?' || c == '{' || c == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 // x7f safely extracts the first rune from a string, handling UTF-8 characters.

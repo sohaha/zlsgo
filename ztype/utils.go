@@ -62,7 +62,18 @@ func reflectPtr(r reflect.Value) reflect.Value {
 }
 
 func parsePath(path string, v interface{}) (interface{}, bool) {
-	return executeCompiledPath(compilePath(path), v)
+	if path == "" {
+		return v, true
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] == '.' || path[i] == '\\' {
+			return executeCompiledPath(compilePath(path), v)
+		}
+	}
+	if v == nil {
+		return nil, false
+	}
+	return executeFieldAccess(path, v)
 }
 
 var timeType = reflect.TypeOf(time.Time{})
