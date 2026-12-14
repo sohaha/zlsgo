@@ -40,19 +40,6 @@ func deepMatch(str, pattern string, fold bool) bool {
 			if !equal(rune(str[0]), rune(pattern[0]), fold) {
 				return false
 			}
-		case '\\':
-			if len(pattern) > 1 {
-				pattern = pattern[1:]
-			}
-			if len(str) == 0 {
-				return false
-			}
-			if str[0] > 0x7f {
-				return deepMatchRune(str, pattern, fold)
-			}
-			if !equal(rune(str[0]), rune(pattern[0]), fold) {
-				return false
-			}
 		case '{':
 			i, l := 1, len(pattern)
 			for ; i < l; i++ {

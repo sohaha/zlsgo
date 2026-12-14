@@ -14,11 +14,27 @@
 [在线文档](https://docs.73zls.com/zls-go/#)
 
 各模块详细文档请查看对应模块目录下的 README.md 文件，例如：
-- [znet - Web 框架](./znet/)
-- [zlog - 日志库](./zlog/)
+- [zarray - 数组操作库](./zarray/)
+- [zcache - 缓存库](./zcache/)
+- [zcli - 命令行界面库](./zcli/)
+- [zdi - 依赖注入库](./zdi/)
+- [zerror - 错误处理库](./zerror/)
+- [zfile - 文件操作库](./zfile/)
 - [zhttp - HTTP 客户端](./zhttp/)
 - [zjson - JSON 处理](./zjson/)
-- [更多模块...](#-模块列表)
+- [zlocale - 国际化库](./zlocale/)
+- [zlog - 日志库](./zlog/)
+- [znet - Web 框架](./znet/)
+- [zpool - 资源池管理库](./zpool/)
+- [zpprof - 性能分析库](./zpprof/)
+- [zreflect - 反射工具库](./zreflect/)
+- [zshell - Shell 命令执行库](./zshell/)
+- [zstring - 字符串处理库](./zstring/)
+- [zsync - 同步原语库](./zsync/)
+- [ztime - 时间处理库](./ztime/)
+- [ztype - 类型处理库](./ztype/)
+- [zutil - 通用工具库](./zutil/)
+- [zvalid - 数据验证库](./zvalid/)
 
 建议搭配 [zzz](https://github.com/sohaha/zzz) 的 `zzz watch` 指令使用
 
