@@ -88,7 +88,8 @@ func parseGenericTime[T time.Time | string](t T, format ...string) (time.Time, e
 	}
 }
 
-// Sequence generates a sequence of time strings between start and end times based on the given format.
+// Sequence formats the times from start through end, including end even if a step skips over it.
+// A non-nil stepFn must return a time strictly after its argument.
 func Sequence[T time.Time | string](start, end T, stepFn func(time.Time) time.Time, format ...string) ([]string, error) {
 	startTime, err := parseGenericTime(start, format...)
 	if err != nil {
@@ -118,17 +119,14 @@ func Sequence[T time.Time | string](start, end T, stepFn func(time.Time) time.Ti
 		}
 	}
 
-	for !current.After(endTime) {
+	for current.Before(endTime) {
 		result = append(result, inlay.In(current).Format(tpl))
-		current = stepFn(current)
-	}
-
-	if len(result) > 0 {
-		lastTime, _ := Parse(result[len(result)-1], format...)
-		if !lastTime.Equal(endTime) && !endTime.Before(lastTime) {
-			result = append(result, inlay.In(endTime).Format(tpl))
+		next := stepFn(current)
+		if !next.After(current) {
+			return nil, fmt.Errorf("step must advance time")
 		}
+		current = next
 	}
 
-	return result, nil
+	return append(result, inlay.In(endTime).Format(tpl)), nil
 }
