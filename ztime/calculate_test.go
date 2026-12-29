@@ -260,3 +260,42 @@ func TestSequence(t *testing.T) {
 		tt.Equal("2023-01-01", years[3])
 	})
 }
+
+func TestSequenceEndpoint(t *testing.T) {
+	start := time.Date(2026, 1, 1, 12, 0, 0, 500_000_000, ztime.GetTimeZone())
+	end := start.Add(time.Hour)
+	got, err := ztime.Sequence(start, end, stepHour(1))
+	if err != nil || len(got) != 2 || got[0] != ztime.FormatTime(start) || got[1] != ztime.FormatTime(end) {
+		t.Fatalf("Sequence with fractional seconds = %v, %v", got, err)
+	}
+}
+
+func TestSequenceSingleInstant(t *testing.T) {
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, ztime.GetTimeZone())
+	got, err := ztime.Sequence(start, start, func(current time.Time) time.Time {
+		t.Error("step called at the end of the range")
+		return current.Add(time.Hour)
+	})
+	if err != nil || len(got) != 1 || got[0] != ztime.FormatTime(start) {
+		t.Fatalf("Sequence with equal endpoints = %v, %v", got, err)
+	}
+}
+
+func TestSequenceNonAdvancingStep(t *testing.T) {
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, ztime.GetTimeZone())
+	end := start.Add(time.Hour)
+	for _, step := range []time.Duration{0, -time.Minute} {
+		calls := 0
+		_, err := ztime.Sequence(start, end, func(current time.Time) time.Time {
+			calls++
+			if calls > 1 {
+				// Keep the test bounded even if the invalid step is accepted.
+				return end.Add(time.Hour)
+			}
+			return current.Add(step)
+		})
+		if err == nil || calls != 1 {
+			t.Errorf("step %v: got %d calls and error %v, want one call and an error", step, calls, err)
+		}
+	}
+}
